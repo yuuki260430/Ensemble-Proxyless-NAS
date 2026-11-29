@@ -61,10 +61,15 @@ if __name__ == '__main__':
     archs = [tuple(a) for a in res['archs']]
     flops = np.array(res['flops_M'])
     cand = json.load(open(os.path.join(BASE, 'candidates.json')))
-    cfg = json.load(open(os.path.join(cand['supernet_path'], 'supernet.config')))
+    # SUPERNET=<dir>: measure the same retrained archs on another supernet (e.g. ../Exp8/fairnas_zero)
+    sn_path = os.environ.get('SUPERNET', cand['supernet_path'])
+    ckpt = os.path.join(sn_path, 'checkpoint/warmup.pth.tar') if 'SUPERNET' in os.environ else cand['checkpoint']
+    tag = '_' + os.path.basename(os.path.dirname(os.path.abspath(sn_path))) if 'SUPERNET' in os.environ else ''
+    print('supernet %s (%s)' % (sn_path, ckpt))
+    cfg = json.load(open(os.path.join(sn_path, 'supernet.config')))
     net = build_super_net(cfg)
     sd = net.state_dict()
-    sd.update(torch.load(cand['checkpoint'], map_location='cpu')['state_dict'])
+    sd.update(torch.load(ckpt, map_location='cpu')['state_dict'])
     net.load_state_dict(sd)
     args = argparse.Namespace(dataset=cfg.get('dataset', 'cifar10'), batch_size=500, valid_size=5000, n_worker=4,
                               manual_seed=0, bn_images=5000)
@@ -95,10 +100,19 @@ if __name__ == '__main__':
         }
         for k, v in vals.items():
             m.setdefault(k, []).append(v)
-    info = json.load(open(os.path.join(BASE, 'dpp_zero_all_prob', 'archs.json')))
-    pool = [tuple(a) for a in info['pool_archs']]
-    idx = [pool.index(a) for a in archs]
-    S = np.array(info['dpp']['pool_similarity'])[np.ix_(idx, idx)]
+    if tag:  # S of the pool was computed on the old supernet: recompute it on this one with the DPP kernel
+        # (cifar10_derive_archs.py --dpp_diversity prob: S = E_n exp(-beta ||p_i(n) - p_j(n)||), beta = 1 / median of
+        # the pairwise mean distances), here on the valid split instead of the DPP probe images
+        dist = {(i, j): (probs[i] - probs[j]).norm(dim=1) for i, j in pairs}
+        beta = 1.0 / float(np.median([d.mean().item() for d in dist.values()]))
+        S = np.eye(len(archs))
+        for (i, j), d in dist.items():
+            S[i, j] = S[j, i] = torch.exp(-beta * d).mean().item()
+    else:
+        info = json.load(open(os.path.join(BASE, 'dpp_zero_all_prob', 'archs.json')))
+        pool = [tuple(a) for a in info['pool_archs']]
+        idx = [pool.index(a) for a in archs]
+        S = np.array(info['dpp']['pool_similarity'])[np.ix_(idx, idx)]
     m['S_prob (current, 1 - similarity)'] = [1 - S[i, j] for i, j in pairs]
 
     dF = [abs(flops[i] - flops[j]) for i, j in pairs]
@@ -116,4 +130,14 @@ if __name__ == '__main__':
             k, out['valid'][k]['raw'], out['test'][k]['raw'], out['valid'][k]['partial'], out['test'][k]['partial']))
     for k, c in [('min supernet acc (negated)', [-x for x in mQ]), ('|d supernet acc|', dQ), ('|dMACs|', dF)]:
         print('%-42s   %+.2f / %+.2f' % (k, spearman(c, res['valid']['pair_ndis']), spearman(c, res['test']['pair_ndis'])))
-    json.dump(out, open(os.path.join(ROOT, EXP, 'diversity_proxy.json'), 'w'), indent=1)
+    # supernet acc measured here vs retrained single acc (all archs, >= 76M, and after removing the MACs trend)
+    kt = lambda a, b: float(np.mean([np.sign(a[i] - a[j]) * np.sign(b[i] - b[j])
+                                     for i, j in itertools.combinations(range(len(a)), 2)]))
+    big = flops >= 76
+    for split in ['valid', 'test']:
+        real = np.array(res[split]['single'])
+        resid = real - np.polyval(np.polyfit(np.log(flops), real, 2), np.log(flops))
+        out[split]['kendall_sup'] = {'all': kt(sup, real), '>=76M': kt(sup[big], real[big]), 'resid_MACs': kt(sup, resid)}
+        print('%s: Kendall(supernet acc, retrained acc) all %.2f | >=76M (%d) %.2f | vs residual after MACs %.2f' % (
+            split, kt(sup, real), big.sum(), kt(sup[big], real[big]), kt(sup, resid)))
+    json.dump(out, open(os.path.join(ROOT, EXP, 'diversity_proxy%s.json' % tag), 'w'), indent=1)
