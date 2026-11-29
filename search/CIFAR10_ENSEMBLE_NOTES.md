@@ -635,6 +635,8 @@ uv run python cifar10_subset_analysis.py --pool_json <dpp の archs.json> --path
 
 ### 6.9 「高精度な構造は複数あるはず」の検証（11-24、先輩の指摘）
 
+> **11-29 注記**：この節の再学習の結果は ImageNet 向けの設定（過学習していた）でのもので、参考にならない。CIFAR の標準的な設定での結果は 6.14 節
+
 **(a) パレートフロント付近の構造（`Exp6/evo_*/all_evaluated.json`、GPU 不要）**：≥ 76M で、同じかそれ以下の MACs での最高 supernet 精度との差が δ 以内の構造
 
 | δ | Zero あり：構造数 / 平均ハミング / 互いに 8 以上違うグループ数 | Zero なし |
@@ -689,6 +691,8 @@ uv run python cifar10_subset_analysis.py --pool_json <dpp の archs.json> --path
 - 検討すべき方向：(1) 76M 未満も含めた範囲（構造で精度が変わる範囲）で同じことを確認、(2) 演算の種類が異なる探索空間（NAS-Bench-201 / DARTS 型。Neural Ensemble Search が構造違いの効果を報告）、(3) 「この探索空間では構造の多様性 ≈ seed の多様性」という結果自体を論文の知見として扱う
 
 ### 6.10 MACs の下限なし（Zero あり、`Exp6/full_queue.sh`、11-24 23:11〜11-25 10:55、13 本）
+
+> **11-29 注記**：この節の再学習の結果は ImageNet 向けの設定（過学習していた）でのもので、参考にならない。「精度差は seed のばらつき程度」「supernet 精度は予測しない」「小さいモデルのアンサンブルが有利」は 6.14 節で撤回・逆転
 
 - 構成：`pareto/arch_00-04`（FairNAS の出力そのまま）、`even10_full/arch_00-09`（前線全体から MACs 順位で等間隔）、`seed_even10_02/s1-2`（32.9M の seed 違い）。学習済みと同じ構造 4 個は `SAME_AS`
 - 解析：`search/cifar100_zero_all_analysis.py` → `Exp6/zero_all_analysis.json`。Zero あり空間で再学習した全 27 構造（25.7〜114.5M）。27 構造の S は `dpp_zero_all_{feature,prob}`（候補 `candidates_zero_all.json`）
@@ -745,6 +749,8 @@ uv run python cifar10_subset_analysis.py --pool_json <dpp の archs.json> --path
 - **≥ 76M の下限は、この探索空間ではアンサンブルに不利**。6.5 節の下限 76M の判断（11-13）は見直す
 
 ### 6.11 再学習前に「回答の多様性」を推定できるか（11-26、先生の指摘「構造の多様性と回答の多様性を同一視していないか」への検証）
+
+> **11-29 注記**：数値は ImageNet 向けの設定（過学習していた）でのもの。ただし「ハミング距離は多様性を予測しない」「supernet 上の多様性の指標は大きさと精度以上の情報をほとんど持たない」は 6.14 節でも成り立った
 
 - 用語：(a) 構造の多様性（ハミング）、(b) supernet 上の予測の多様性（S など、再学習前に測れる）、(c) 再学習後の回答の多様性（正規化食い違い、目的）。提案手法は (b) で (c) を推定する
 - `search/cifar100_diversity_proxy.py` → `Exp6/diversity_proxy.json`：6.10 の 27 構造について、supernet の重みのまま（BN 再計算は進化探索と同じ）valid の予測を取り、組ごとの指標と (c) の Spearman を計算。偏相関は MACs 差・supernet 精度の差・低い方の supernet 精度の影響を除いたもの
@@ -859,7 +865,18 @@ uv run python cifar10_subset_analysis.py --pool_json <dpp の archs.json> --path
 - 6.9〜6.11 の結論のうち、「再学習後の精度差は seed のばらつき程度」「supernet 精度は再学習後の精度を予測しない」は旧設定の正則化不足によるもので、**撤回する**。新設定では構造の差が実在し、全範囲では supernet 精度・MACs でよく予測できる
 - 一方、「supernet 上の多様性の指標は、大きさと品質以上の情報をほとんど持たない」は新設定でもほぼ成り立つ（偏相関 0.1〜0.2）
 - 大きい構造どうしの精度差（約 1.7 pt、信頼性 0.8 以上）は、supernet 精度でも MACs でも予測できない。ここを予測できるかが、候補の選び方の改善余地になる
-- supernet の weight decay は 4e-5 のまま（FairNAS の ImageNet 設定）。supernet 側も変えるかは未決定
+- supernet の weight decay は 4e-5 のまま（FairNAS の ImageNet 設定）。supernet 側も変えるかは未決定 → 6.15 で変更
+
+### 6.15 supernet も CIFAR 標準の正則化で学習し直す（`Exp8/queue.sh`、11-29 開始）
+
+- 方針：CIFAR-100 を使っている時点で FairNAS 論文の設定からは外れているので、supernet の正則化も再学習（Exp7）に合わせる。**FairNAS 論文からの変更点として記録する**
+- 変更点（Exp6/fairnas_* → Exp8/fairnas_*）：weight decay 4e-5 → **5e-4**、BN とバイアスには weight decay をかけない（`--no_decay_keys bn#bias`）、色の変換 あり → **なし**（`--distort_color none`）、**Cutout 8**（`--cutout 8`）、エポック数 150 → **200**
+- 変えていない点：学習率 0.045・バッチ 256・cosine・momentum 0.9（Nesterov なし）・label smoothing なし・`fair_grad mean`・探索空間。再学習（Exp7）との違い（学習率 0.05、Nesterov、label smoothing 0.1、dropout 0.3）は FairNAS の supernet の設定のまま残した
+- コード：`cifar10_fairnas_supernet.py` に `--no_decay_keys`・`--distort_color`・`--cutout` を追加（既定値は従来どおり）。`run_manager.py` で `no_decay_keys` を使うとき、supernet の構造パラメータ（`AP_path_*`）を重みの最適化から外すよう修正（従来はこの設定を supernet で使っていなかったので、既存の結果には影響しない）。重み 383 個に weight decay、BN・バイアス 765 個はなし、構造パラメータは 0 個であることを確認
+- 進化探索の BN 再計算は変更なし（学習データ 5,000 枚、ランダムクロップと反転のみ）。旧 supernet は色の変換ありで学習していたので、新 supernet の方が学習時の入力の分布に近い（Cutout は BN 再計算には使わない）
+- 進化探索：Exp6 と同じ設定（64 個体 × 200 世代）。出力する net.config には Exp7 の再学習の設定を使う
+- 順番：Zero あり supernet（約 6 時間）→ Zero あり進化探索（約 2 時間）→ Zero なし supernet → Zero なし進化探索
+- 最初の確認：Exp7 で再学習済みの 27 構造の精度を新 supernet で測り直し、再学習なしで「supernet 精度が再学習後の精度を予測するか（特に 76M 以上の構造どうしで）」と「多様性の指標が大きさ以上の情報を持つか」を確かめる
 
 ## 7. 論文に書くべき点
 

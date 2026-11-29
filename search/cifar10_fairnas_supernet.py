@@ -37,6 +37,9 @@ parser.add_argument('--momentum', type=float, default=0.9)
 parser.add_argument('--nesterov', action='store_true', help='the paper only states momentum 0.9')
 parser.add_argument('--weight_decay', type=float, default=4e-5)
 parser.add_argument('--label_smoothing', type=float, default=0.0, help='not used for the FairNAS supernet')
+parser.add_argument('--no_decay_keys', type=str, default=None, help='e.g. bn#bias: no weight decay on BN / bias')
+parser.add_argument('--distort_color', type=str, default='normal', help="color jitter of the train transform ('none': off)")
+parser.add_argument('--cutout', type=int, default=0, help='Cutout length (0: off)')
 parser.add_argument('--fair_grad', type=str, default='sum', choices=['sum', 'mean'],
                     help='sum: FairNAS Algorithm 1; mean: divide by the number of paths using each parameter')
 parser.add_argument('--n_worker', type=int, default=4)
@@ -74,7 +77,8 @@ if __name__ == '__main__':
         n_epochs=args.n_epochs, init_lr=args.init_lr, lr_schedule_type='cosine', dataset=args.dataset,
         train_batch_size=args.train_batch_size, test_batch_size=args.test_batch_size, valid_size=args.valid_size,
         opt_type='sgd', opt_param={'momentum': args.momentum, 'nesterov': args.nesterov},
-        weight_decay=args.weight_decay, label_smoothing=args.label_smoothing, no_decay_keys=None,
+        weight_decay=args.weight_decay, label_smoothing=args.label_smoothing, no_decay_keys=args.no_decay_keys,
+        distort_color=None if args.distort_color == 'none' else args.distort_color, cutout=args.cutout,
         print_frequency=args.print_frequency, n_worker=args.n_worker,
     )
 

@@ -203,7 +203,8 @@ class RunManager:
         if self.run_config.no_decay_keys:
             keys = self.run_config.no_decay_keys.split('#')
             self.optimizer = self.run_config.build_optimizer([
-                self.net.module.get_parameters(keys, mode='exclude'),  # parameters with weight decay
+                # supernet architecture parameters (AP_path_*) are not weights: keep them out of the weight optimizer
+                self.net.module.get_parameters(keys + ['AP_path_alpha', 'AP_path_wb'], mode='exclude'),  # with weight decay
                 self.net.module.get_parameters(keys, mode='include'),  # parameters without weight decay
             ])
         else:
