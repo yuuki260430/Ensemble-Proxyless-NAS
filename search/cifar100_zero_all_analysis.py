@@ -35,7 +35,7 @@ for f in glob.glob(os.path.join(BASE, '*/archs.json')):
 # pareto/ (exported by the evolutionary search) has no archs.json: same rule as the export (K evenly spaced by MACs
 # rank on the Pareto front); checked against the net.config of dirs whose arch is known
 key = lambda d: json.dumps(json.load(open(d + '/net.config'))['blocks'], sort_keys=True)
-by_key = {key(d): a for d, a in arch_of.items()}
+by_key = {key(d): a for d, a in arch_of.items() if os.path.exists(d + '/net.config')}
 front = sorted(json.load(open(os.path.join(BASE, 'candidates.json')))['pareto_front'], key=lambda r: r['flops_M'])
 pdirs_all = sorted(glob.glob(os.path.join(BASE, 'pareto/arch_*')))
 for d, i in zip(pdirs_all, np.linspace(0, len(front) - 1, len(pdirs_all))):
