@@ -10,7 +10,8 @@
 #             also compared with their retrained pairwise normalized disagreement (Exp7/zero_all_analysis.json)
 #
 # Images (fixed): BN recalibration on 5,000 train images (same as the evolutionary search, seed 0), features of 2,000
-# images of the held-out valid split (no augmentation, fixed seed), accuracy on the whole valid split (5,000).
+# images of the held-out valid split chosen by dataset index (cka_images(); the same images in retrained_cka_eval.py),
+# no augmentation; accuracy on the whole valid split (5,000).
 #
 # BN / feature modes
 #  A (main)     : per path, reset BN running stats and recompute them on the 5,000 train images, then eval mode; CKA
@@ -32,6 +33,7 @@ import numpy as np
 import torch
 
 from cifar10_fairnas_evo import build_super_net, to_normal_net, SupernetEvaluator
+from data_providers.cifar10 import get_cifar_provider
 from cifar100_diversity_proxy import spearman, partial
 from modules.mix_op import MixedEdge
 from nas_manager import linear_cka, debiased_linear_cka  # the same functions as the training loss / log
@@ -51,6 +53,24 @@ parser.add_argument('--bn_images', type=int, default=5000)
 parser.add_argument('--valid_size', type=int, default=5000)
 parser.add_argument('--batch_size', type=int, default=500)
 parser.add_argument('--n_worker', type=int, default=4)
+
+
+def cka_images(dataset, n, seed, valid_size=5000, batch_size=500, n_worker=4):
+    """
+    the n images used for CKA: a fixed random subset (seed) of the held-out valid split (fixed by
+    DataProvider.VALID_SEED, never used for training by the supernets or the retrained models), chosen by dataset
+    index so that every script gets exactly the same images in the same order; no augmentation
+    """
+    provider = get_cifar_provider(dataset)(train_batch_size=batch_size, test_batch_size=batch_size,
+                                           valid_size=valid_size, n_worker=n_worker)
+    valid_idx = sorted(provider.valid.sampler.indices)
+    g = torch.Generator()
+    g.manual_seed(seed)
+    idx = [valid_idx[i] for i in torch.randperm(len(valid_idx), generator=g)[:n].tolist()]
+    loader = torch.utils.data.DataLoader(torch.utils.data.Subset(provider.valid.dataset, idx), batch_size=batch_size,
+                                         shuffle=False, num_workers=n_worker)
+    xs, ys = zip(*loader)
+    return idx, torch.cat(xs), torch.cat(ys)
 
 
 def center(f):
@@ -85,7 +105,7 @@ def exported_archs(evo_path, super_net):
 
 
 @torch.no_grad()
-def measure(ev, arch, cka_idx, b_batch):
+def measure(ev, arch, xs, b_batch):
     """ mode A: BN recalibrated, eval; mode B: train-mode batch statistics. Returns features and valid accuracy """
     MixedEdge.MODE = None
     for e, i in zip(ev.edges, arch):
@@ -100,11 +120,9 @@ def measure(ev, arch, cka_idx, b_batch):
     for x in ev.bn_batches:
         ev.net(x)
     ev.net.eval()
-    logits, feats = zip(*[ev.net(x, return_features=True) for x in ev.valid_x])
-    logits, feats = torch.cat(logits), torch.cat(feats)
-    acc = 100.0 * (logits.argmax(1) == torch.cat(ev.valid_y)).float().mean().item()
-    xs = torch.cat(ev.valid_x)[cka_idx]
-    feat_a = feats[cka_idx]
+    correct = sum((ev.net(x).argmax(1) == y).sum().item() for x, y in zip(ev.valid_x, ev.valid_y))
+    acc = 100.0 * correct / ev.n_valid
+    feat_a = torch.cat([ev.net(xs[s:s + 500], return_features=True)[1] for s in range(0, len(xs), 500)])
     ev.net.train()  # mode B (running stats are reset again for the next path)
     feat_b = [ev.net(xs[s:s + b_batch], return_features=True)[1] for s in range(0, len(xs), b_batch)]
     ev.net.unused_modules_back()
@@ -151,9 +169,9 @@ if __name__ == '__main__':
                                  valid_size=args.valid_size, n_worker=args.n_worker, manual_seed=args.seed,
                                  bn_images=args.bn_images)
     ev = SupernetEvaluator(net, ev_args, device)
-    g = torch.Generator()
-    g.manual_seed(args.seed)
-    cka_idx = torch.randperm(ev.n_valid, generator=g)[:args.n_cka_images].to(device)
+    cka_idx, cka_x, _ = cka_images(ev_args.dataset, args.n_cka_images, args.seed, args.valid_size, args.batch_size,
+                                   args.n_worker)
+    cka_x = cka_x.to(device)
     n_choices = [e.n_choices for e in ev.edges]
 
     groups = {'fair': [a for s in fair_path_sets(n_choices, args.n_fair_sets, args.seed) for a in s]}
@@ -166,13 +184,13 @@ if __name__ == '__main__':
     for name, archs in groups.items():
         assert all(len(a) == len(n_choices) and all(i < n for i, n in zip(a, n_choices)) for a in archs), name
 
-    out = {'supernet_path': args.supernet_path, 'checkpoint': ckpt, 'args': vars(args),
+    out = {'supernet_path': args.supernet_path, 'checkpoint': ckpt, 'args': vars(args), 'cka_image_idx': cka_idx,
            'supernet_config': cfg.get('training', {}), 'n_choices': n_choices}
     cache = {}
     for name, archs in groups.items():
         for a in archs:
             if a not in cache:
-                cache[a] = measure(ev, a, cka_idx, args.b_batch)
+                cache[a] = measure(ev, a, cka_x, args.b_batch)
         fa = {a: cache[a][0] for a in archs}
         fb = {a: cache[a][1] for a in archs}
         r = {'archs': [list(a) for a in archs], 'supernet_acc': [cache[a][2] for a in archs]}
