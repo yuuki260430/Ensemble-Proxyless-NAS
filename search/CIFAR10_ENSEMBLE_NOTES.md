@@ -979,6 +979,11 @@ uv run python cifar10_subset_analysis.py --pool_json <dpp の archs.json> --path
 - supernet の CKA と再学習したモデルの CKA の組ごとの順位相関：全体 0.79（|dMACs| を除いた偏相関 0.61）、76M 以上どうしでは 0.27
 - 直交制約の目標の目安：supernet の経路間の CKA を、別々に学習したモデルの水準（約 0.67〜0.74）まで下げられるか
 
+**Exp9（`--ortho`、係数 0.1、偏り補正版の CKA を損失に使用）の実行記録**
+- `Exp9/queue.sh`：Exp8 と同じ設定に `--ortho --ortho_coef 0.1 --snapshots 0.25,0.5,0.75` を加えたもの。11-30 10:31 開始。1 ステップ約 1.2 秒（Exp8 の約 2.1 倍）で、supernet に約 12 時間の見込み
+- 11-30 11:05、7 エポック目の checkpoint の保存直後に止め、**tmux のセッション `exp9` の中で `--resume` で再開**した（VSCode を閉じたり SSH が切れたりしても止まらないようにするため。それまでは nohup で起動していたが、途中の `uv run` が SIGHUP を無視しておらず、Claude Code のシェルと同じセッションに属していた）。8 エポック目から再開し、損失・学習率が続いていることを確認。乱数の状態は checkpoint に含まれないので、中断しなかった場合とビット単位では一致しない
+- 確認方法：`tmux attach -t exp9`（抜けるときは Ctrl-b d）、ログは `Exp9/fairnas_zero.log` と `Exp9/fairnas_zero/logs/valid_console.txt`
+
 ## 7. 論文に書くべき点
 
 ### 7.1 元の手法からの変更（手法・実験設定の節に明記）
