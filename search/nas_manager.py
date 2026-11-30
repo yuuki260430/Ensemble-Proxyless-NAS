@@ -3,6 +3,7 @@
 # International Conference on Learning Representations (ICLR), 2019.
 
 from run_manager import *
+import shutil
 
 
 def linear_cka(x, y):
@@ -15,10 +16,28 @@ def linear_cka(x, y):
     return (k * l).sum() / (k.norm() * l.norm()).clamp_min(1e-12)
 
 
-def mean_pairwise_cka(features):
-    """ mean linear CKA over all pairs of the given (uncentered) feature batches """
+def debiased_linear_cka(x, y):
+    """
+    linear CKA with the unbiased HSIC estimator (Song et al., JMLR 2012) of centered features x, y (n x d, n > 3),
+    as in the reference code of Kornblith et al. (2019). The plain estimator (linear_cka) is biased upwards when n is
+    not much larger than d (independent random features: 0.84 at n = 250, d = 1280); this one is ~0 for them.
+    Computed in float64; differentiable w.r.t. x and y.
+    """
+    def hsic_u(k, l):
+        n = k.shape[0]
+        k = k - torch.diag_embed(torch.diagonal(k))
+        l = l - torch.diag_embed(torch.diagonal(l))
+        return ((k * l).sum() + k.sum() * l.sum() / ((n - 1) * (n - 2))
+                - 2.0 / (n - 2) * (k.sum(0) @ l.sum(0))) / (n * (n - 3))
+    x, y = x.double(), y.double()
+    k, l = x @ x.t(), y @ y.t()
+    return hsic_u(k, l) / (hsic_u(k, k) * hsic_u(l, l)).clamp_min(1e-30).sqrt()
+
+
+def mean_pairwise_cka(features, fn=linear_cka):
+    """ mean CKA (fn) over all pairs of the given (uncentered) feature batches """
     feats = [f - f.mean(0, keepdim=True) for f in features]
-    vals = [linear_cka(feats[a], feats[b]).item() for a in range(len(feats)) for b in range(a + 1, len(feats))]
+    vals = [fn(feats[a], feats[b]).item() for a in range(len(feats)) for b in range(a + 1, len(feats))]
     return sum(vals) / max(1, len(vals))
 
 
@@ -311,17 +330,20 @@ class ArchSearchRunManager:
             m.running_var.copy_(var)
             m.num_batches_tracked.copy_(n)
 
-    def warm_up(self, warmup_epochs=25, fair=False, lr_max=0.05, fair_grad='mean', ortho=False, ortho_coef=0.1):
+    def warm_up(self, warmup_epochs=25, fair=False, lr_max=0.05, fair_grad='mean', ortho=False, ortho_coef=0.1,
+                snapshot_epochs=()):
         """
         fair_grad (only with fair=True):
             'sum'  : accumulate the m path gradients as is (FairNAS Algorithm 1)
             'mean' : divide each gradient by the number of paths that used the parameter (average_fair_grads)
-        ortho (only with fair=True): add ortho_coef * (mean linear CKA between the pooled penultimate feature of the
-            current path and those of the other m-1 paths) to the cross entropy of each path. The other paths' features
+        ortho (only with fair=True): add ortho_coef * (mean debiased linear CKA between the pooled penultimate feature
+            of the current path and those of the other m-1 paths) to the cross entropy of each path. The other paths' features
             come from a no-grad forward of all m paths on the same batch before the update (train mode, BN running
             statistics restored afterwards, so the extra forward does not change them); the gradient accumulation and
-            the update are unchanged. The mean pairwise CKA of the m paths is logged every epoch with or without ortho
-            (features of the normal forward, detached), so ortho=False does not change training.
+            the update are unchanged. The mean pairwise CKA of the m paths (plain and debiased) is logged every epoch
+            with or without ortho (features of the normal forward, detached), so ortho=False does not change training.
+        snapshot_epochs: after these epochs (1-based), also keep a copy of the checkpoint as warmup_eXXX.pth.tar
+            (latest.txt keeps pointing to warmup.pth.tar, so resuming is unchanged)
         """
         assert fair_grad in ['sum', 'mean']
         assert fair or not ortho, 'ortho needs the m fair paths'
@@ -337,6 +359,7 @@ class ArchSearchRunManager:
             top1 = AverageMeter()
             top5 = AverageMeter()
             path_cka = AverageMeter()  # mean linear CKA between the m paths (logged with or without ortho)
+            path_cka_u = AverageMeter()  # same, debiased
             ortho_losses = AverageMeter()  # ortho_coef * CKA term added to the loss (ortho only)
             # switch to train mode
             self.run_manager.net.train()
@@ -392,7 +415,7 @@ class ArchSearchRunManager:
                     if ortho:
                         fc = feature - feature.mean(0, keepdim=True)
                         ortho_loss = ortho_coef * torch.stack(
-                            [linear_cka(fc, others[j]) for j in range(len(paths)) if j != k]).mean()
+                            [debiased_linear_cka(fc, others[j]) for j in range(len(paths)) if j != k]).mean().float()
                         ortho_losses.update(ortho_loss.item(), images.size(0))
                         loss = loss + ortho_loss
                     # accumulate gradient over paths
@@ -401,6 +424,7 @@ class ArchSearchRunManager:
                     self.net.unused_modules_back()
                 if len(path_features) > 1:
                     path_cka.update(mean_pairwise_cka(path_features))
+                    path_cka_u.update(mean_pairwise_cka(path_features, debiased_linear_cka))
                 if fair and fair_grad == 'mean':
                     self.average_fair_grads(paths)
                 self.run_manager.optimizer.step()  # update weight parameters
@@ -435,8 +459,8 @@ class ArchSearchRunManager:
                 val_log += '\t' + self.arch_search_config.target_hardware + ': %.3fms' % latency
             self.run_manager.write_log(val_log, 'valid')
             if path_cka.count > 0:
-                cka_log = 'Warmup CKA [{0}/{1}]\tpath CKA mean {2:.4f}\tortho {3}'.format(
-                    epoch + 1, warmup_epochs, path_cka.avg,
+                cka_log = 'Warmup CKA [{0}/{1}]\tpath CKA mean {2:.4f}\tdebiased {3:.4f}\tortho {4}'.format(
+                    epoch + 1, warmup_epochs, path_cka.avg, path_cka_u.avg,
                     'off' if not ortho else 'on (coef %g, term mean %.4f)' % (ortho_coef, ortho_losses.avg))
                 self.run_manager.write_log(cka_log, 'valid')
             self.warmup = epoch + 1 < warmup_epochs
@@ -455,6 +479,9 @@ class ArchSearchRunManager:
                 # next epoch to run on resume (was saved as the tuple `(epoch,)`, which broke resuming)
                 checkpoint['warmup_epoch'] = epoch + 1
             self.run_manager.save_model(checkpoint, model_name='warmup.pth.tar')
+            if epoch + 1 in snapshot_epochs:
+                shutil.copyfile(os.path.join(self.run_manager.save_path, 'warmup.pth.tar'),
+                                os.path.join(self.run_manager.save_path, 'warmup_e%03d.pth.tar' % (epoch + 1)))
 
     def train(self, fix_net_weights=False):
         data_loader = self.run_manager.run_config.train_loader

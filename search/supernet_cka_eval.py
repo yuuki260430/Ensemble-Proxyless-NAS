@@ -34,7 +34,7 @@ import torch
 from cifar10_fairnas_evo import build_super_net, to_normal_net, SupernetEvaluator
 from cifar100_diversity_proxy import spearman, partial
 from modules.mix_op import MixedEdge
-from nas_manager import linear_cka
+from nas_manager import linear_cka, debiased_linear_cka  # the same functions as the training loss / log
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--supernet_path', type=str, required=True)
@@ -51,20 +51,6 @@ parser.add_argument('--bn_images', type=int, default=5000)
 parser.add_argument('--valid_size', type=int, default=5000)
 parser.add_argument('--batch_size', type=int, default=500)
 parser.add_argument('--n_worker', type=int, default=4)
-
-
-def debiased_linear_cka(x, y):
-    """ CKA with the unbiased HSIC estimator (Song et al. 2012) on centered features x, y (n x d), n > 3 """
-    def hsic_u(k, l):
-        n = k.shape[0]
-        k, l = k.clone(), l.clone()
-        k.fill_diagonal_(0)
-        l.fill_diagonal_(0)
-        return ((k * l).sum() + k.sum() * l.sum() / ((n - 1) * (n - 2))
-                - 2.0 / (n - 2) * (k.sum(0) @ l.sum(0))) / (n * (n - 3))
-    x, y = x.double(), y.double()
-    k, l = x @ x.t(), y @ y.t()
-    return hsic_u(k, l) / (hsic_u(k, k) * hsic_u(l, l)).clamp_min(1e-30).sqrt()
 
 
 def center(f):

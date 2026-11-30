@@ -45,6 +45,8 @@ parser.add_argument('--fair_grad', type=str, default='sum', choices=['sum', 'mea
 parser.add_argument('--ortho', action='store_true',
                     help='add ortho_coef * mean linear CKA between the pooled penultimate features of the m paths')
 parser.add_argument('--ortho_coef', type=float, default=0.1)
+parser.add_argument('--snapshots', type=str, default='',
+                    help='fractions of n_epochs after which a copy of the checkpoint is kept, e.g. 0.25,0.5,0.75')
 parser.add_argument('--n_worker', type=int, default=4)
 parser.add_argument('--print_frequency', type=int, default=10)
 
@@ -114,5 +116,6 @@ if __name__ == '__main__':
         manager.load_model(model_fname=os.path.join(manager.run_manager.save_path, 'warmup.pth.tar'))
     if manager.warmup:
         manager.warm_up(warmup_epochs=args.n_epochs, fair=True, lr_max=args.init_lr, fair_grad=args.fair_grad,
-                        ortho=args.ortho, ortho_coef=args.ortho_coef)
+                        ortho=args.ortho, ortho_coef=args.ortho_coef,
+                        snapshot_epochs=[int(round(float(f) * args.n_epochs)) for f in args.snapshots.split(',') if f])
     print('Supernet training finished: %s' % os.path.join(manager.run_manager.save_path, 'warmup.pth.tar'))
