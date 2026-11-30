@@ -80,14 +80,17 @@ class ProxylessNASNets(MyNetwork):
         self.global_avg_pooling = nn.AdaptiveAvgPool2d(1)
         self.classifier = classifier
 
-    def forward(self, x):
+    def forward(self, x, return_features=False):
         x = self.first_conv(x)
         for block in self.blocks:
             x = block(x)
         x = self.feature_mix_layer(x)
         x = self.global_avg_pooling(x)
         x = x.view(x.size(0), -1)  # flatten
+        feature = x  # pooled penultimate feature (input of the classifier)
         x = self.classifier(x)
+        if return_features:
+            return x, feature
         return x
 
     @property

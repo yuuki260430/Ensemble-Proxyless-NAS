@@ -5,6 +5,23 @@
 from run_manager import *
 
 
+def linear_cka(x, y):
+    """
+    linear CKA (Kornblith et al., ICML 2019) of two feature batches x, y (n x d), both already centered over the
+    batch: ||y^T x||_F^2 / (||x^T x||_F ||y^T y||_F), computed with the n x n Gram matrices. 0 = orthogonal, 1 = same
+    up to rotation / isotropic scaling.
+    """
+    k, l = x @ x.t(), y @ y.t()
+    return (k * l).sum() / (k.norm() * l.norm()).clamp_min(1e-12)
+
+
+def mean_pairwise_cka(features):
+    """ mean linear CKA over all pairs of the given (uncentered) feature batches """
+    feats = [f - f.mean(0, keepdim=True) for f in features]
+    vals = [linear_cka(feats[a], feats[b]).item() for a in range(len(feats)) for b in range(a + 1, len(feats))]
+    return sum(vals) / max(1, len(vals))
+
+
 class ArchSearchConfig:
 
     def __init__(self, arch_init_type, arch_init_ratio, arch_opt_type, arch_lr,
@@ -282,13 +299,32 @@ class ArchSearchRunManager:
             e.active_index = [idx]
             e.inactive_index = [_i for _i in range(e.n_choices) if _i != idx]
 
-    def warm_up(self, warmup_epochs=25, fair=False, lr_max=0.05, fair_grad='mean'):
+    def bn_running_stats(self):
+        """ copies of the running statistics of every BN layer (all candidate ops must be attached) """
+        return {m: (m.running_mean.clone(), m.running_var.clone(), m.num_batches_tracked.clone())
+                for m in self.net.modules() if isinstance(m, nn.modules.batchnorm._BatchNorm) and m.track_running_stats}
+
+    @staticmethod
+    def restore_bn_running_stats(saved):
+        for m, (mean, var, n) in saved.items():
+            m.running_mean.copy_(mean)
+            m.running_var.copy_(var)
+            m.num_batches_tracked.copy_(n)
+
+    def warm_up(self, warmup_epochs=25, fair=False, lr_max=0.05, fair_grad='mean', ortho=False, ortho_coef=0.1):
         """
         fair_grad (only with fair=True):
             'sum'  : accumulate the m path gradients as is (FairNAS Algorithm 1)
             'mean' : divide each gradient by the number of paths that used the parameter (average_fair_grads)
+        ortho (only with fair=True): add ortho_coef * (mean linear CKA between the pooled penultimate feature of the
+            current path and those of the other m-1 paths) to the cross entropy of each path. The other paths' features
+            come from a no-grad forward of all m paths on the same batch before the update (train mode, BN running
+            statistics restored afterwards, so the extra forward does not change them); the gradient accumulation and
+            the update are unchanged. The mean pairwise CKA of the m paths is logged every epoch with or without ortho
+            (features of the normal forward, detached), so ortho=False does not change training.
         """
         assert fair_grad in ['sum', 'mean']
+        assert fair or not ortho, 'ortho needs the m fair paths'
         data_loader = self.run_manager.run_config.train_loader
         nBatch = len(data_loader)
         T_total = warmup_epochs * nBatch
@@ -300,6 +336,8 @@ class ArchSearchRunManager:
             losses = AverageMeter()
             top1 = AverageMeter()
             top5 = AverageMeter()
+            path_cka = AverageMeter()  # mean linear CKA between the m paths (logged with or without ortho)
+            ortho_losses = AverageMeter()  # ortho_coef * CKA term added to the loss (ortho only)
             # switch to train mode
             self.run_manager.net.train()
 
@@ -317,14 +355,28 @@ class ArchSearchRunManager:
                 self.run_manager.optimizer.zero_grad()
                 # fair: accumulate grads over m paths covering every candidate op once, then update once
                 paths = self.fair_paths() if fair else [None]
-                for path in paths:
+                if ortho:
+                    # features of all m paths with the current weights, no grad; BN running stats left untouched
+                    saved_bn = self.bn_running_stats()
+                    others = []
+                    with torch.no_grad():
+                        for path in paths:
+                            self.set_path(path)
+                            self.net.unused_modules_off()
+                            _, f = self.run_manager.net(images, return_features=True)
+                            others.append(f - f.mean(0, keepdim=True))
+                            self.net.unused_modules_back()
+                    self.restore_bn_running_stats(saved_bn)
+                path_features = []
+                for k, path in enumerate(paths):
                     # compute output
                     if path is None:
                         self.net.reset_binary_gates()  # random sample binary gates
                     else:
                         self.set_path(path)
                     self.net.unused_modules_off()  # remove unused module for speedup
-                    output = self.run_manager.net(images)  # forward (DataParallel)
+                    output, feature = self.run_manager.net(images, return_features=True)  # forward (DataParallel)
+                    path_features.append(feature.detach())
                     # loss
                     if self.run_manager.run_config.label_smoothing > 0:
                         loss = cross_entropy_with_label_smoothing(
@@ -332,15 +384,23 @@ class ArchSearchRunManager:
                         )
                     else:
                         loss = self.run_manager.criterion(output, labels)
-                    # measure accuracy and record loss
+                    # measure accuracy and record loss (cross entropy only)
                     acc1, acc5 = accuracy(output, labels, topk=(1, 5))
                     losses.update(loss.item(), images.size(0))
                     top1.update(acc1[0], images.size(0))
                     top5.update(acc5[0], images.size(0))
+                    if ortho:
+                        fc = feature - feature.mean(0, keepdim=True)
+                        ortho_loss = ortho_coef * torch.stack(
+                            [linear_cka(fc, others[j]) for j in range(len(paths)) if j != k]).mean()
+                        ortho_losses.update(ortho_loss.item(), images.size(0))
+                        loss = loss + ortho_loss
                     # accumulate gradient over paths
                     loss.backward()
                     # unused modules back
                     self.net.unused_modules_back()
+                if len(path_features) > 1:
+                    path_cka.update(mean_pairwise_cka(path_features))
                 if fair and fair_grad == 'mean':
                     self.average_fair_grads(paths)
                 self.run_manager.optimizer.step()  # update weight parameters
@@ -374,6 +434,11 @@ class ArchSearchRunManager:
             if self.arch_search_config.target_hardware not in [None, 'flops']:
                 val_log += '\t' + self.arch_search_config.target_hardware + ': %.3fms' % latency
             self.run_manager.write_log(val_log, 'valid')
+            if path_cka.count > 0:
+                cka_log = 'Warmup CKA [{0}/{1}]\tpath CKA mean {2:.4f}\tortho {3}'.format(
+                    epoch + 1, warmup_epochs, path_cka.avg,
+                    'off' if not ortho else 'on (coef %g, term mean %.4f)' % (ortho_coef, ortho_losses.avg))
+                self.run_manager.write_log(cka_log, 'valid')
             self.warmup = epoch + 1 < warmup_epochs
 
             state_dict = self.net.state_dict()
