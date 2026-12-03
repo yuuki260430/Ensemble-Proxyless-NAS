@@ -53,6 +53,7 @@ s100 = ['Exp11/scratch100/' + name(d) for d in arch_dirs]
 s100_seeds = ['Exp11/scratch100/' + name(REF)] + ['Exp11/scratch100/seed_%s/s%d' % (name(REF), k) for k in (1, 2, 3)]
 if all(os.path.isfile(os.path.join(ROOT, d, 'output')) for d in s100 + s100_seeds):
     conds['scratch100'] = {'archs': s100, 'seeds': s100_seeds}
+keep = {}
 all_dirs = sorted({d for c in conds.values() for v in c.values() for d in v})
 T = K * F[arch_dirs.index(REF)]
 subsets = [s for s in itertools.combinations(range(len(arch_dirs)), K) if abs(F[list(s)].sum() - T) / T <= TOL]
@@ -153,7 +154,7 @@ def boot(a, b):
     d = a.astype(float) - b.astype(float)
     idx = rng.randint(0, len(d), size=(B, len(d)))
     bs = d[idx].mean(1) * 100
-    p = 2 * min((bs <= 0).mean(), (bs >= 0).mean())
+    p = 2 * min(((bs <= 0).sum() + 1) / (B + 1), ((bs >= 0).sum() + 1) / (B + 1))  # +1: p >= 2 / (B + 1)
     return {'diff': float(d.mean() * 100), 'ci95': [float(np.percentile(bs, 2.5)), float(np.percentile(bs, 97.5))],
             'p_two_sided': float(min(p, 1.0))}
 
@@ -182,7 +183,7 @@ for c, md in conds.items():
         rc['tops'][t] = {'k': k, 'test_ens': val, 'test_member_acc': float(macc['test'][pick].mean()),
                          'random_mean': float(rand.mean()), 'random_ci95': [float(np.percentile(rand, 2.5)),
                                                                             float(np.percentile(rand, 97.5))],
-                         'p_random_ge': float((rand >= val).mean()),
+                         'p_random_ge': float(((rand >= val).sum() + 1) / (B + 1)),
                          'boot_vs_all': boot(corr['test'][pick].mean(0), mean_all_img)}
     vbest = max(range(NS), key=lambda k: (ens['valid'][k], -F[list(subsets[k])].sum()))
     sels = dict(selections, valid_selected=list(subsets[vbest]))
@@ -195,14 +196,41 @@ for c, md in conds.items():
     rc['boot_dpp_cka_vs_orig_greedy'] = boot(cc['dpp_cka_greedy'], cc['dpp_orig_greedy'])
     rc['boot_dpp_cka_vs_orig_budget'] = boot(cc['dpp_cka_budget'], cc['dpp_orig_budget'])
     rc['boot_seed_vs_all'] = boot(seed_c, mean_all_img)
+    keep[c] = {'seed': seed_c, 'all': mean_all_img, 'valid_selected': cc['valid_selected']}
     out[c] = rc
-# cross-condition comparisons on the same test images
-cs = {c: correct('test', conds[c]['seeds']) for c in conds}
-out['boot_cross'] = {'ft8_seed_vs_scratch_seed': boot(cs['ft8'], cs['scratch']),
-                     'ft9_seed_vs_scratch_seed': boot(cs['ft9'], cs['scratch'])}
+# cross-condition comparisons on the same test images: seed ensembles, the average arch subset, the valid-selected subset
+out['boot_cross'] = {}
+pairs_c = [('ft8', 'scratch'), ('ft9', 'scratch'), ('ft9', 'ft8')]
+if 'scratch100' in conds:
+    pairs_c += [('scratch100', 'ft8'), ('scratch100', 'ft9'), ('scratch100', 'scratch')]
+for a_, b_ in pairs_c:
+    for kind in ['seed', 'all', 'valid_selected']:
+        out['boot_cross']['%s_%s_vs_%s' % (kind, a_, b_)] = boot(keep[a_][kind], keep[b_][kind])
+# Holm correction over every p value of this script (one family: paired bootstrap tests and random-selection tests)
+tests = []
+for c in conds:
+    rc = out[c]
+    tests += [('%s/seed_vs_all' % c, rc['boot_seed_vs_all'])]
+    for t, v in rc['tops'].items():
+        tests += [('%s/lowestCKA_%s_vs_all' % (c, t), v['boot_vs_all']),
+                  ('%s/lowestCKA_%s_vs_random' % (c, t), {'p_two_sided': v['p_random_ge']})]
+    for k, v in rc['selected'].items():
+        tests += [('%s/%s_vs_all' % (c, k), v['boot_vs_all']), ('%s/%s_vs_seed' % (c, k), v['boot_vs_seed'])]
+    tests += [('%s/dpp_cka_vs_orig_greedy' % c, rc['boot_dpp_cka_vs_orig_greedy']),
+              ('%s/dpp_cka_vs_orig_budget' % c, rc['boot_dpp_cka_vs_orig_budget'])]
+tests += [('cross/' + k, v) for k, v in out['boot_cross'].items()]
+m = len(tests)
+order_t = sorted(range(m), key=lambda i: tests[i][1]['p_two_sided'])
+adj, run = [0.0] * m, 0.0
+for rank_, i in enumerate(order_t):
+    run = max(run, min(1.0, (m - rank_) * tests[i][1]['p_two_sided']))
+    adj[i] = run
+for (lab, d), a in zip(tests, adj):
+    d['p_holm'] = a
+out['holm'] = {'n_tests': m, 'family': 'all tests of cka_selection_analysis.py', 'p': {lab: [d['p_two_sided'], a] for (lab, d), a in zip(tests, adj)}}
 json.dump(out, open(os.path.join(ROOT, 'Exp10/cka_selection_analysis.json'), 'w'), indent=1)
 
-fmt = lambda b: '%+.2f [%+.2f, %+.2f] p=%.3f' % (b['diff'], b['ci95'][0], b['ci95'][1], b['p_two_sided'])
+fmt = lambda b: '%+.2f [%+.2f, %+.2f] p=%.4f holm=%.4f' % (b['diff'], b['ci95'][0], b['ci95'][1], b['p_two_sided'], b['p_holm'])
 print('%d subsets; supernet (Exp8) CKA of the 17 paths %.3f-%.3f; Spearman(subset CKA, subset original S) %.2f' % (
     NS, S_cka[np.triu_indices(n, 1)].min(), S_cka[np.triu_indices(n, 1)].max(), out['spearman_subset_cka_vs_orig_S']))
 for k, v in selections.items():
@@ -216,7 +244,7 @@ for c in conds:
                                             rc['partial_cka_ens_given_member_acc']['valid'],
                                             rc['partial_cka_ens_given_member_acc']['test'], rc['spearman_cka_member_acc_test']))
     for t, v in rc['tops'].items():
-        print('   lowest CKA %-6s (k=%4d): test %.2f (members %.2f) | random %.2f [%.2f, %.2f] P(random>=) %.3f | vs all %s' % (
+        print('   lowest CKA %-6s (k=%4d): test %.2f (members %.2f) | random %.2f [%.2f, %.2f] P(random>=) %.4f | vs all %s' % (
             t, v['k'], v['test_ens'], v['test_member_acc'], v['random_mean'], v['random_ci95'][0], v['random_ci95'][1],
             v['p_random_ge'], fmt(v['boot_vs_all'])))
     for k, v in rc['selected'].items():
@@ -227,4 +255,5 @@ for c in conds:
                                                              fmt(rc['boot_dpp_cka_vs_orig_budget'])))
 for k, v in out['boot_cross'].items():
     print('%s %s' % (k, fmt(v)))
+print('Holm over %d tests' % m)
 print('Saved to Exp10/cka_selection_analysis.json')

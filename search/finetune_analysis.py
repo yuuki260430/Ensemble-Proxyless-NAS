@@ -34,6 +34,8 @@ COST = {  # epochs (one model = 1 unit; a supernet epoch is counted as a superne
             'additional': '4 x 100 = 400 epochs (~2.4 h)'},
     'ft9': {'total': 'supernet 200 (ortho) + search + 4 x 100', 'total_h': '11.7 + 2 + 4 x ~0.6',
             'additional': '4 x 100 = 400 epochs (~2.4 h) + ortho supernet overhead (~6 h)'},
+    'scratch100': {'total': 'supernet 200 + search + 4 x 100', 'total_h': '5.7 + 2 + 4 x ~0.5',
+                   'additional': '4 x 100 = 400 epochs (~2 h)'},
 }
 
 
@@ -54,6 +56,10 @@ model_dirs = {
     'ft9': {'archs': ['Exp10/main/exp9/' + name(d) for d in arch_dirs],
             'seeds': ['Exp10/main/exp9/' + name(REF)] + ['Exp10/main/exp9/seed_%s/s%d' % (name(REF), k) for k in (1, 2, 3)]},
 }
+s100 = {'archs': ['Exp11/scratch100/' + name(d) for d in arch_dirs],
+        'seeds': ['Exp11/scratch100/' + name(REF)] + ['Exp11/scratch100/seed_%s/s%d' % (name(REF), k) for k in (1, 2, 3)]}
+if all(os.path.isfile(os.path.join(ROOT, d, 'output')) for v in s100.values() for d in v):
+    model_dirs['scratch100'] = s100  # scratch with the additional cost of the fine-tuned members (Exp11)
 for c in ('ft8', 'ft9'):  # inherited weights must come from the same arch as the scratch model
     for d, s in zip(model_dirs[c]['archs'] + model_dirs[c]['seeds'], arch_dirs + [REF] * 4):
         assert json.load(open(os.path.join(ROOT, d, 'inherited.json')))['source_dir'] == s, d
