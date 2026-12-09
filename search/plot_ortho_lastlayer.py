@@ -1,7 +1,7 @@
 # Poster figures on the "last layer shortcut" of the CKA orthogonality constraint (136 pairs of the 17 archs >= 76M).
 #  ortho_cka_by_hamming_lastlayer : supernet path CKA by Hamming bin; constrained supernet (Exp9) colored by whether
-#                                   the pair uses the same op in the last searchable layer (stage 6), unconstrained
-#                                   (Exp8) in gray; lines = per-group bin means (bins with >= 3 pairs)
+#                                   the pair uses the same op in the last searchable layer (stage 6; filled = same,
+#                                   open = different), unconstrained (Exp8) in blue; lines = per-group bin means (bins with >= 3 pairs)
 #  ortho_cka_supernet_to_ft       : the 74 pairs whose last layer differs: path CKA on the supernet -> CKA after
 #                                   fine-tuning (100 epochs) from those supernet weights; scratch 200 epochs as reference
 # Reads only: Exp7/zero_all_analysis.json, Exp{8,9}/cka_eval/cka_eval_zero.json, Exp10/finetune_analysis.json.
@@ -44,7 +44,6 @@ assert abs(np.mean(c9) - fa['supernet_pair_cka_A']['Exp9']['mean']) < 1e-9
 
 TEXT, TEXT2, GRID, AXIS, GRAY = '#191919', '#666666', '#e7e7e7', '#c2c2c2', '#9c9c9c'
 BLUE, ORANGE = '#257de0', '#f47230'  # 制約なし / 直交制約あり (same as plot_ortho_by_hamming.py)
-DIFF, SAME = '#6a4ce2', '#00b894'    # last layer differs / same
 plt.rcParams.update({'font.size': 14, 'axes.edgecolor': AXIS, 'axes.labelcolor': TEXT, 'xtick.color': TEXT2,
                      'ytick.color': TEXT2, 'text.color': TEXT, 'axes.linewidth': 0.8})
 os.makedirs(OUT, exist_ok=True)
@@ -66,15 +65,17 @@ labels = ['%d' % lo if lo == hi else '%d–%d' % (lo, hi) for lo, hi in BINS]
 jit = np.random.default_rng(0).uniform(-0.13, 0.13, len(pairs))
 fig, ax = plt.subplots(figsize=(7.6, 5.2), constrained_layout=True)
 x = np.arange(len(BINS))
-ax.scatter(bin_of + jit, c8, s=12, color=GRAY, alpha=0.35, linewidths=0, zorder=2)
-ax.plot(x, [c8[bin_of == b].mean() for b in range(len(BINS))], color=GRAY, lw=2, marker='o', ms=5, zorder=3,
-        label='制約なし（全組の平均）')
+ax.scatter(bin_of + jit, c8, s=12, color=BLUE, alpha=0.25, linewidths=0, zorder=2)
+ax.plot(x, [c8[bin_of == b].mean() for b in range(len(BINS))], color=BLUE, lw=2, marker='o', ms=6, mec='white',
+        mew=1, zorder=3, label='制約なし（全組の平均）')
 print('figure 1: bin, n(same), n(diff), constrained mean CKA same / diff')
-for m, col, mk, lab in ((~last, SAME, 'o', '直交制約あり・最終層が同じ組'), (last, DIFF, 's', '直交制約あり・最終層が違う組')):
-    ax.scatter(bin_of[m] + jit[m], c9[m], s=26, color=col, alpha=0.75, edgecolors='white', linewidths=0.5, zorder=4)
+# color = condition (orange: constrained); fill = last layer (filled: same, open: different), as in the scatter
+for m, fc, lab in ((~last, ORANGE, '直交制約あり・最終層が同じ組'), (last, 'white', '直交制約あり・最終層が違う組')):
+    ax.scatter(bin_of[m] + jit[m], c9[m], s=24, marker='s', facecolors=fc, edgecolors=ORANGE, linewidths=1.0,
+               alpha=0.6, zorder=4)
     xb = [b for b in range(len(BINS)) if (m & (bin_of == b)).sum() >= 3]
-    ax.plot(xb, [c9[m & (bin_of == b)].mean() for b in xb], color=col, lw=2.4, marker=mk, ms=8, mec='white',
-            mew=1, zorder=5, label=lab)
+    ax.plot(xb, [c9[m & (bin_of == b)].mean() for b in xb], color=ORANGE, lw=2.4, marker='s', ms=9, mfc=fc,
+            mec=ORANGE, mew=2, zorder=5, label=lab)
 for b in range(len(BINS)):
     s, d = (~last & (bin_of == b)), (last & (bin_of == b))
     print('  %-6s %2d %2d  %s  %s' % (labels[b], s.sum(), d.sum(), '%.3f' % c9[s].mean() if s.any() else '  -  ',
@@ -94,7 +95,8 @@ for sn, ft, col, mk, lab in ((c8, f8, BLUE, 'o', '制約なし'), (c9, f9, ORANG
     for a, b in zip(sn[last], ft[last]):
         ax.plot(X, [a, b], color=col, lw=0.6, alpha=0.18, zorder=2)
     ma, mb = sn[last].mean(), ft[last].mean()
-    ax.plot(X, [ma, mb], color=col, lw=3, marker=mk, ms=10, mec='white', mew=1.2, zorder=4, label=lab)
+    ax.plot(X, [ma, mb], color=col, lw=3, marker=mk, ms=10, mfc='white', mec=col, mew=2.2, zorder=4,
+            label=lab)  # open markers: last layer differs (as in the scatter)
     ax.text(-0.07, ma, '%.2f' % ma, ha='right', va='center', color=col, fontsize=13)
     ax.text(1.13, mb + (0.02 if col == BLUE else -0.025), '%.2f' % mb, ha='left', va='center', color=col, fontsize=13)
     print('figure 2 %s: supernet %.3f -> FT %.3f' % (lab, ma, mb))

@@ -32,10 +32,11 @@ plt.rcParams.update({'font.size': 14, 'axes.edgecolor': AXIS, 'axes.labelcolor':
 fig, ax = plt.subplots(figsize=(7.8, 5.2), constrained_layout=True)
 x = np.arange(len(LAYERS))
 for r, col, mk, cond in ((e8, BLUE, 'o', '制約なし'), (e9, ORANGE, 's', '直交制約あり')):
-    for m, ls, lw, a, grp in ((last, '-', 2.6, 1.0, '最終層が違う %d 組' % last.sum()),
-                              (~last, ':', 1.8, 0.7, '最終層が同じ %d 組' % (~last).sum())):
+    # fill = last layer (filled: same, open: different), as in the scatter
+    for m, ls, lw, a, fc, grp in ((last, '-', 2.6, 1.0, 'white', '最終層が違う %d 組' % last.sum()),
+                                  (~last, ':', 1.8, 0.8, col, '最終層が同じ %d 組' % (~last).sum())):
         y = [np.mean(np.array(r[EST][L])[m]) for L in LAYERS]
-        ax.plot(x, y, color=col, ls=ls, lw=lw, alpha=a, marker=mk, ms=7 if ls == '-' else 5, mec='white', mew=1,
+        ax.plot(x, y, color=col, ls=ls, lw=lw, alpha=a, marker=mk, ms=8 if ls == '-' else 6, mfc=fc, mec=col, mew=1.8,
                 zorder=3, label='%s・%s' % (cond, grp))
         print('%-6s %-12s' % (cond, grp), ' '.join('%.3f' % v for v in y))
 ax.axvspan(4.6, 6.4, color='#f4f4f4', zorder=0)
