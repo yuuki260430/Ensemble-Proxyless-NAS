@@ -623,3 +623,9 @@ class RunManager:
                 'optimizer': self.optimizer.state_dict(),
                 'state_dict': self.net.module.state_dict(),
             }, is_best=is_best)
+            # optional snapshots every k epochs (snap_eXXX.pth.tar, weights only); only copies the weights, so the
+            # training itself is unchanged. Set by cifar10_run_exp.py --snapshot_every (default 0 = off).
+            k = getattr(self, 'snapshot_every', 0)
+            if k and (epoch + 1) % k == 0:
+                torch.save({'epoch': epoch + 1, 'state_dict': self.net.module.state_dict()},
+                           os.path.join(self.save_path, 'snap_e%03d.pth.tar' % (epoch + 1)))

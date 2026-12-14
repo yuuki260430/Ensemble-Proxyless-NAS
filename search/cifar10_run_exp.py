@@ -20,6 +20,7 @@ parser.add_argument('--train', action='store_true')
 
 parser.add_argument('--manual_seed', default=0, type=int)
 parser.add_argument('--resume', action='store_true')
+parser.add_argument('--snapshot_every', type=int, default=0, help='also save the weights every k epochs (0 = off)')
 parser.add_argument('--latency', type=str, default=None)
 parser.add_argument('--hw-config', type=str, default=None, help='Hardware configuration YAML file path (e.g., configs/config_5080.yaml)')
 
@@ -125,6 +126,7 @@ if __name__ == '__main__':
     # build run manager
     run_manager = RunManager(args.path, net, run_config, measure_latency=args.latency, latency_estimator_url=latency_estimator_url)
     run_manager.save_config(print_info=True)
+    run_manager.snapshot_every = args.snapshot_every
 
     # load checkpoints
     init_path = '%s/init' % args.path
