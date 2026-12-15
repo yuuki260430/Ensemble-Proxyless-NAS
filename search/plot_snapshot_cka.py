@@ -71,14 +71,14 @@ def lines(ax, Y, ref=None, ref_lab='0・100 のみ'):
 # filled markers here by request (exception to the open-marker = different-last-layer convention)
 fig, ax = plt.subplots(figsize=(8.4, 5.6), constrained_layout=True)
 d = cka9[:, ~same].mean(1)
-ax.plot(ep, d, color=ORANGE, lw=2.8, marker='s', ms=8, mfc=ORANGE, mec=ORANGE, mew=2, zorder=4, label='直交制約あり')
+ax.plot(ep, d, color=ORANGE, lw=2.8, marker='s', ms=8, mfc=ORANGE, mec=ORANGE, mew=2, zorder=4, label='CKA制約あり')
 xs = sorted(cka8)  # drawn 1.8 epochs to the right so they do not hide the orange markers
 ax.plot([x + 1.8 for x in xs], [cka8[x][~same].mean() for x in xs], ls='none', marker='o', ms=10, mfc=BLUE,
         mec=BLUE, mew=2.2, zorder=5, label='制約なし')
 ax.annotate('最初の 10 エポックで\n%.2f → %.2f' % (d[0], d[1]), xy=(10, d[1]), xytext=(17, 0.33), fontsize=13,
             color=ORANGE, arrowprops=dict(arrowstyle='->', color=ORANGE, lw=1.4))
 ax.set_ylim(0, 1.02)
-style(ax, 'CKAスコア', None, 'エポック数')
+style(ax, 'CKA', None, '再学習エポック')
 ax.legend(frameon=True, framealpha=0.95, edgecolor=GRID, loc='lower right', fontsize=11)
 for ext in ('png', 'pdf', 'svg'):
     fig.savefig(os.path.join(OUT, 'snapshot_cka_exp9.' + ext), dpi=300, facecolor='white')
