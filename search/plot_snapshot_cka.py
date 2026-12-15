@@ -67,14 +67,13 @@ def lines(ax, Y, ref=None, ref_lab='0・100 のみ'):
                     zorder=5, label='制約なし・最終層が%s組（%s）' % (lab, ref_lab))
 
 
-# figure 1: CKA, simplified for the poster: only the pairs whose last searchable layer differs
+# figure 1: CKA, simplified for the poster: only the mean of the pairs whose last searchable layer differs,
+# filled markers here by request (exception to the open-marker = different-last-layer convention)
 fig, ax = plt.subplots(figsize=(8.4, 5.6), constrained_layout=True)
-for c in cka9[:, ~same].T:
-    ax.plot(ep, c, color=ORANGE, lw=0.9, alpha=0.3, zorder=2)
 d = cka9[:, ~same].mean(1)
-ax.plot(ep, d, color=ORANGE, lw=2.8, marker='s', ms=8, mfc='white', mec=ORANGE, mew=2, zorder=4, label='直交制約あり')
+ax.plot(ep, d, color=ORANGE, lw=2.8, marker='s', ms=8, mfc=ORANGE, mec=ORANGE, mew=2, zorder=4, label='直交制約あり')
 xs = sorted(cka8)  # drawn 1.8 epochs to the right so they do not hide the orange markers
-ax.plot([x + 1.8 for x in xs], [cka8[x][~same].mean() for x in xs], ls='none', marker='o', ms=10, mfc='white',
+ax.plot([x + 1.8 for x in xs], [cka8[x][~same].mean() for x in xs], ls='none', marker='o', ms=10, mfc=BLUE,
         mec=BLUE, mew=2.2, zorder=5, label='制約なし')
 ax.annotate('最初の 10 エポックで\n%.2f → %.2f' % (d[0], d[1]), xy=(10, d[1]), xytext=(17, 0.33), fontsize=13,
             color=ORANGE, arrowprops=dict(arrowstyle='->', color=ORANGE, lw=1.4))
