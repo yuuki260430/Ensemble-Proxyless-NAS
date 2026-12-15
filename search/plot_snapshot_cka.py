@@ -41,12 +41,13 @@ plt.rcParams.update({'font.size': 15, 'axes.edgecolor': AXIS, 'axes.labelcolor':
                      'ytick.color': TEXT2, 'text.color': TEXT, 'axes.linewidth': 0.8})
 
 
-def style(ax, ylabel, title):
+def style(ax, ylabel, title, xlabel='ファインチューニングのエポック数（0 = 受け継いだ重み）'):
     ax.set_xticks(ep)
     ax.set_xlim(-4, 105)
-    ax.set_xlabel('ファインチューニングのエポック数（0 = 受け継いだ重み）', fontsize=13.5)
+    ax.set_xlabel(xlabel, fontsize=13.5)
     ax.set_ylabel(ylabel)
-    ax.set_title(title, fontsize=15.5, pad=10)
+    if title:
+        ax.set_title(title, fontsize=15.5, pad=10)
     ax.grid(True, axis='y', color=GRID, lw=0.8, zorder=1)
     for s in ('top', 'right'):
         ax.spines[s].set_visible(False)
@@ -66,14 +67,19 @@ def lines(ax, Y, ref=None, ref_lab='0・100 のみ'):
                     zorder=5, label='制約なし・最終層が%s組（%s）' % (lab, ref_lab))
 
 
-# figure 1: CKA
+# figure 1: CKA, simplified for the poster: only the pairs whose last searchable layer differs
 fig, ax = plt.subplots(figsize=(8.4, 5.6), constrained_layout=True)
-lines(ax, cka9, cka8)
+for c in cka9[:, ~same].T:
+    ax.plot(ep, c, color=ORANGE, lw=0.9, alpha=0.3, zorder=2)
 d = cka9[:, ~same].mean(1)
+ax.plot(ep, d, color=ORANGE, lw=2.8, marker='s', ms=8, mfc='white', mec=ORANGE, mew=2, zorder=4, label='直交制約あり')
+xs = sorted(cka8)  # drawn 1.8 epochs to the right so they do not hide the orange markers
+ax.plot([x + 1.8 for x in xs], [cka8[x][~same].mean() for x in xs], ls='none', marker='o', ms=10, mfc='white',
+        mec=BLUE, mew=2.2, zorder=5, label='制約なし')
 ax.annotate('最初の 10 エポックで\n%.2f → %.2f' % (d[0], d[1]), xy=(10, d[1]), xytext=(17, 0.33), fontsize=13,
             color=ORANGE, arrowprops=dict(arrowstyle='->', color=ORANGE, lw=1.4))
 ax.set_ylim(0, 1.02)
-style(ax, '経路間 CKA（最終特徴）', '直交制約で下げた CKA は、ファインチューニングの\n最初の 10 エポックで大きく戻る')
+style(ax, 'CKAスコア', None, 'エポック数')
 ax.legend(frameon=True, framealpha=0.95, edgecolor=GRID, loc='lower right', fontsize=11)
 for ext in ('png', 'pdf', 'svg'):
     fig.savefig(os.path.join(OUT, 'snapshot_cka_exp9.' + ext), dpi=300, facecolor='white')
